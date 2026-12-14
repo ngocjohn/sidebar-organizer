@@ -211,11 +211,20 @@ export class SidebarOrganizer {
 
     this._setupConfigBtn();
     if (!this._userHasSidebarSettings) {
-      await this._getConfig().then(() => {
-        this._watchScrollHideHeader();
-        this._setupInitialConfig();
-      });
-      this._processSections();
+      await this._getConfig();
+      this._watchScrollHideHeader();
+
+      // HA can replace the entire loading list when sidebar preferences arrive.
+      // Look up the first panel from the shadow root on each attempt.
+      const panelSelector = `${SELECTOR.SIDEBAR_BEFORE_SPACER_CONTAINER} ${ELEMENT.ITEM}`;
+      await getPromisableResult(
+        () => this.sideBarRoot?.querySelector<SidebarPanelItem>(panelSelector),
+        (panel) => Boolean(panel?.href),
+        { retries: 100, delay: 50, shouldReject: false }
+      );
+
+      await this._setupInitialConfig();
+      await this._processSections();
     }
   }
 
@@ -526,7 +535,7 @@ export class SidebarOrganizer {
     this._config = config;
   }
 
-  private _setupInitialConfig() {
+  private _setupInitialConfig(): Promise<void> {
     // info
     console.groupCollapsed('%cSIDEBAR-ORGANIZER:%c ℹ️ Setting from config...', 'color: #bada55;', 'color: #228be6; ');
 
@@ -560,11 +569,11 @@ export class SidebarOrganizer {
     this._addAdditionalStyles(color_config);
 
     // Prepare base order of panels based on current sidebar state and config
-    this._setupPanelOrder();
+    return this._setupPanelOrder();
   }
 
-  private _setupPanelOrder(): void {
-    Promise.all([
+  private _setupPanelOrder(): Promise<void> {
+    return Promise.all([
       this._sidebar.selector.$.element,
       this._sidebar.selector.$.query(SELECTOR.SIDEBAR_BEFORE_SPACER_CONTAINER).element,
     ]).then((elements) => {
@@ -604,7 +613,7 @@ export class SidebarOrganizer {
         }
       }
 
-      this._getContainerItems(beforeSpacerContainer).then((items) => {
+      return this._getContainerItems(beforeSpacerContainer).then((items) => {
         Array.from(items).forEach((item: SidebarPanelItem) => {
           if (item.hasAttribute(ATTRIBUTE.NEW_ITEM)) return; // Skip new items
 
@@ -779,8 +788,8 @@ export class SidebarOrganizer {
     });
   }
 
-  private _processSections() {
-    this._getElements().then(async (elements: ElementsStore) => {
+  private _processSections(): Promise<void> {
+    return this._getElements().then(async (elements: ElementsStore) => {
       const { custom_groups, bottom_groups, visibility_templates } = this._config;
       const { topItemsContainer, topItems, bottomItemsContainer, bottomItems } = elements;
 
@@ -875,8 +884,6 @@ export class SidebarOrganizer {
     };
     const sidebarShadowRoot = await this._sidebar.selector.$.element;
 
-    // In modern Home Assistant, ha-fade-in is a permanent wrapper and is never null.
-    // Removed blocking check to prevent 5000ms delay.
     const topItemsContainer = (await this._sidebar.selector.$.query(SELECTOR.SIDEBAR_BEFORE_SPACER_CONTAINER)
       .element) as HTMLElement;
 

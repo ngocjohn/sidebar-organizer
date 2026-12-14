@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Sidebar startup regression</title>
+<pre id="result">Running...</pre>
+<script type="module">
+  // Serve the repository root over HTTP after running pnpm build.
+  import '../build/sidebar-organizer.js';
+
+  const root = document.createElement('div').attachShadow({ mode: 'open' });
+  root.innerHTML = `<div class="panels-list">
+    <ha-list-nav class="before-spacer"><ha-fade-in></ha-fade-in></ha-list-nav>
+    <div class="spacer"></div>
+  </div>`;
+
+  // Supply HA's shadow root and a local config, keeping the real ordering and divider logic.
+  const organizer = window.SidebarOrganizer;
+  const noop = () => {};
+  Object.assign(organizer, {
+    sideBarRoot: root,
+    _sidebar: {
+      selector: {
+        $: {
+          element: Promise.resolve(root),
+          query: (name) => ({ element: Promise.resolve(root.querySelector(name)) }),
+        },
+      },
+    },
+    _ha: {
+      hass: {
+        config: { state: 'RUNNING', version: '2026.12.2' },
+        connection: { sendMessagePromise: async () => ({ value: {} }) },
+        userData: { default_panel: 'home' },
+      },
+    },
+    _config: { custom_groups: { Media: ['music', 'camera'] }, bottom_groups: { Tools: ['logs'] } },
+    _getConfig: async () => {},
+    _watchEditLegacySidebar: noop,
+    _setupConfigBtn: noop,
+    _addCustomWidthStyle: noop,
+    _addAdditionalStyles: noop,
+    _handleSidebarHeader: noop,
+    _panelLoaded: noop,
+  });
+
+  const result = document.querySelector('#result');
+  try {
+    const startup = organizer.run();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    // HA replaces the entire loading list once the user's sidebar data arrives.
+    const list = document.createElement('ha-list-nav');
+    list.className = 'before-spacer';
+    for (const href of ['/home', '/camera', '/logs', '/music']) {
+      list.append(Object.assign(document.createElement('ha-list-item-button'), { href }));
+    }
+    root.querySelector('.before-spacer').replaceWith(list);
+    await startup;
+
+    const order = [...list.querySelectorAll('ha-list-item-button')].map((item) => item.href);
+    if (
+      order.join() !== '/home,/music,/camera' ||
+      !list.querySelector('.divider[group="Media"]') ||
+      !root.querySelector('.bottom-list .divider[group="Tools"]') ||
+      !root.querySelector('.bottom-list [data-panel="logs"]')
+    ) {
+      throw new Error('Expected ordered panels and both group dividers on the replacement list');
+    }
+    result.textContent = 'PASS';
+  } catch (error) {
+    result.textContent = 'FAIL ' + error.message;
+    throw error;
+  }
+</script>
